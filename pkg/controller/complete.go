@@ -57,7 +57,7 @@ func (this *Controller) completeServices(ctx context.Context, token string, sele
 		if selectable.Device != nil {
 			//already fully handled
 		} else if selectable.Import != nil {
-			fullType, err := this.getFullImportType(ctx, token, selectable.ImportType.Id)
+			fullType, err, _ := this.getFullImportType(ctx, token, selectable.ImportType.Id)
 			if err != nil {
 				return nil, err
 			}

@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"runtime/debug"
 	"slices"
@@ -127,23 +128,24 @@ func (this *Controller) getFilteredImportsV2(ctx context.Context, token string, 
 	for _, instance := range instances {
 		temp := instance //prevent that every result element becomes the last element of groups
 		if temp.ImportTypeId != "" {
-			fullType, err := this.getFullImportType(ctx, token, temp.ImportTypeId)
+			//code still holds the 200 of getImportsByTypes; every error below has to name its own status
+			fullType, err, typeCode := this.getFullImportType(ctx, token, temp.ImportTypeId)
 			if err != nil {
-				return result, err, code
+				return result, err, typeCode
 			}
 			var pathOptions []model.PathOption
 			if importPathTrimFirstElement {
 				for _, sub := range fullType.Output.SubContentVariables {
 					subOptions, err := this.getImportPathOptions(ctx, token, sub, descriptions, nil, aspectCache)
 					if err != nil {
-						return result, err, code
+						return result, err, http.StatusInternalServerError
 					}
 					pathOptions = append(pathOptions, subOptions...)
 				}
 			} else {
 				pathOptions, err = this.getImportPathOptions(ctx, token, fullType.Output, descriptions, nil, aspectCache)
 				if err != nil {
-					return result, err, code
+					return result, err, http.StatusInternalServerError
 				}
 			}
 
@@ -249,7 +251,10 @@ func (this *Controller) getImportsByTypes(ctx context.Context, token string, typ
 	return result, nil, http.StatusOK
 }
 
-func (this *Controller) getFullImportType(ctx context.Context, token string, id string) (fullType model.ImportType, err error) {
+// getFullImportType reads an import type from import-repository. A rejection by import-repository
+// keeps its status, so that a caller can tell a missing permission on the type from a failure.
+func (this *Controller) getFullImportType(ctx context.Context, token string, id string) (fullType model.ImportType, err error, code int) {
+	code = http.StatusOK
 	err = this.cache.Use(id, func() (interface{}, error) {
 		var result model.ImportType
 		req, err := http.NewRequestWithContext(ctx, "GET", this.config.ImportRepoUrl+"/import-types/"+id, nil)
@@ -269,7 +274,8 @@ func (this *Controller) getFullImportType(ctx context.Context, token string, id 
 			buf := new(bytes.Buffer)
 			buf.ReadFrom(resp.Body)
 			debug.PrintStack()
-			return result, errors.New(buf.String())
+			code = resp.StatusCode
+			return result, fmt.Errorf("import type %v: import-repository answered %v: %v", id, resp.StatusCode, strings.TrimSpace(buf.String()))
 		}
 
 		err = json.NewDecoder(resp.Body).Decode(&result)
@@ -280,6 +286,8 @@ func (this *Controller) getFullImportType(ctx context.Context, token string, id 
 
 		return result, nil
 	}, &fullType)
-
+	if err != nil && code < 300 {
+		code = http.StatusInternalServerError
+	}
 	return
 }

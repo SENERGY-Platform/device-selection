@@ -121,7 +121,7 @@ func TestTraceReachesImportServices(t *testing.T) {
 	}
 	checkTraceId(t, importDeploy.recorded(), traceId)
 
-	if _, err = ctrl.getFullImportType(ctx, "Bearer token", "type-id"); err != nil {
+	if _, err, _ = ctrl.getFullImportType(ctx, "Bearer token", "type-id"); err != nil {
 		t.Fatal(err)
 	}
 	checkTraceId(t, importRepo.recorded(), traceId)
