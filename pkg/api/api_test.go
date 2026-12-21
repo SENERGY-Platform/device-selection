@@ -17,8 +17,14 @@
 package api
 
 import (
-	"github.com/SENERGY-Platform/device-selection/v2/pkg/configuration"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptrace"
 	"testing"
+	"time"
+
+	"github.com/SENERGY-Platform/device-selection/v2/pkg/configuration"
 )
 
 func TestRoutes(t *testing.T) {
@@ -29,4 +35,38 @@ func TestRoutes(t *testing.T) {
 	}()
 	conf := &configuration.ConfigStruct{}
 	Router(conf, nil)
+}
+
+// A connection idle for longer than the ReadTimeout has to stay open, or a caller reusing it gets an EOF.
+func TestIdleConnectionOutlivesReadTimeout(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newServer("", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	go server.Serve(listener)
+	defer server.Close()
+
+	client := &http.Client{Transport: &http.Transport{}}
+	request := func() (reused bool) {
+		req, err := http.NewRequest(http.MethodPost, "http://"+listener.Addr().String(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused }}
+		resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return reused
+	}
+	request()
+	time.Sleep(server.ReadTimeout + 500*time.Millisecond)
+	if !request() {
+		t.Error("the server closed the idle connection")
+	}
 }

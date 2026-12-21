@@ -39,11 +39,19 @@ type EndpointMethod = func(router *http.ServeMux, config configuration.Config, c
 
 var endpoints = []interface{}{} //list of objects with EndpointMethod
 
+// idleTimeout stays above the 90 s after which Go's http.Transport drops an idle connection. Without it the
+// ReadTimeout applies, and a client reusing a connection at the moment the server closes it gets an EOF.
+const idleTimeout = 120 * time.Second
+
+func newServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: handler, WriteTimeout: 10 * time.Second, ReadTimeout: 2 * time.Second, ReadHeaderTimeout: 2 * time.Second, IdleTimeout: idleTimeout}
+}
+
 // starts http server; if wg is not nil it will be set as done when the server is stopped
 func Start(ctx context.Context, wg *sync.WaitGroup, config configuration.Config, ctrl *controller.Controller) (err error) {
 	config.GetLogger().Info("start api on " + config.ApiPort)
 	router := withTracing(config, Router(config, ctrl))
-	server := &http.Server{Addr: ":" + config.ApiPort, Handler: router, WriteTimeout: 10 * time.Second, ReadTimeout: 2 * time.Second, ReadHeaderTimeout: 2 * time.Second}
+	server := newServer(":"+config.ApiPort, router)
 	wg.Add(1)
 	go func() {
 		config.GetLogger().Info("listening", "address", server.Addr)
